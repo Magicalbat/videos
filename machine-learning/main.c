@@ -540,21 +540,33 @@ b32 mat_softmax_add_grad(
         return false;
     }
 
-    mem_arena_temp scratch = arena_scratch_get(NULL, 0);
-
     u32 size = MAX(softmax_out->rows, softmax_out->cols);
-    matrix* jacobian = mat_create(scratch.arena, size, size);
-
-    for (u32 i = 0; i < size; i++) {
-        for (u32 j = 0; j < size; j++) {
-            jacobian->data[j + i * size] =
-                softmax_out->data[i] * ((i == j) - softmax_out->data[j]);
-        }
+    if (grad->rows != size || out->rows != size || out->cols != grad->cols) {
+        return false;
     }
 
-    mat_mul(out, jacobian, grad, 0, 0, 0);
-
-    arena_scratch_release(scratch);
+    // (J * g)_i = s_i * (g_i - dot(s, g)), avoiding an O(N^2) Jacobian matrix.
+    u32 cols = grad->cols;
+    if (cols == 1) {
+        f32 dot = 0.0f;
+        for (u32 i = 0; i < size; i++) {
+            dot += softmax_out->data[i] * grad->data[i];
+        }
+        for (u32 i = 0; i < size; i++) {
+            out->data[i] += softmax_out->data[i] * (grad->data[i] - dot);
+        }
+    } else {
+        for (u32 c = 0; c < cols; c++) {
+            f32 dot = 0.0f;
+            for (u32 i = 0; i < size; i++) {
+                dot += softmax_out->data[i] * grad->data[c + i * cols];
+            }
+            for (u32 i = 0; i < size; i++) {
+                out->data[c + i * cols] +=
+                    softmax_out->data[i] * (grad->data[c + i * cols] - dot);
+            }
+        }
+    }
 
     return true;
 }
